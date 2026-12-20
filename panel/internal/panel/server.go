@@ -151,6 +151,8 @@ func (s *Server) Run(ctx context.Context, addr string, hw Hardware, f Feeds) err
 
 func (s *Server) loop(ctx context.Context, m *Controller, f Feeds, air <-chan airEvent) {
 	var client *peer
+	var gestures taps
+	var hold repeatKey
 	drop := func() {
 		if client != nil {
 			close(client.stop)
@@ -215,7 +217,13 @@ func (s *Server) loop(ctx context.Context, m *Controller, f Feeds, air <-chan ai
 			syncMaster()
 			continue
 		case key := <-f.Keys:
-			out = m.key(key)
+			if hold.input(m, key) {
+				out = gestures.press(m, key)
+			}
+		case <-hold.deadline:
+			hold.repeat(m)
+		case <-gestures.deadline:
+			gestures.fire(m)
 		case state := <-f.Player:
 			m.mpd = state
 			m.update()

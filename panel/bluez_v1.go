@@ -72,7 +72,7 @@ func (b *board) findBT(nodes []pulseNode) (dbus.ObjectPath, string) {
 	return selectBT(nodes, objects)
 }
 func (b *board) btControl(op string) error {
-	method := map[string]string{"pause": "Pause", "resume": "Play", "stop": "Stop"}[op]
+	method := map[string]string{"pause": "Pause", "resume": "Play", "stop": "Stop", "next": "Next", "previous": "Previous"}[op]
 	if method == "" || b.btPath == "" {
 		return errors.New("no unique Bluetooth target")
 	}

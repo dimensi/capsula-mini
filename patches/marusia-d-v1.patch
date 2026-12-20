@@ -25,28 +25,30 @@ index 0045140..6ba4a8f 100644
 +golang.org/x/sys v0.27.0 h1:wBqf8DvsY9Y/2P8gAfPDEYNuS30J4lPHJxXSb/nJZ+s=
 +golang.org/x/sys v0.27.0/go.mod h1:/VUhepiaJMQUp4+oa/7Zr1D23ma6VTLIYjOOTFZPUcA=
 diff --git a/internal/clock/clock.go b/internal/clock/clock.go
-index 1d8ce6f..f8a5c54 100644
+index 1d8ce6f..62be3be 100644
 --- a/internal/clock/clock.go
 +++ b/internal/clock/clock.go
-@@ -53,7 +53,8 @@ type clockCmd struct {
+@@ -53,7 +53,9 @@ type clockCmd struct {
  	kind  int
  	faces []string // cmdPlayFaces
  	pct   int      // cmdShowVolume
 -	val   int      // cmdSetBrightness (0..255) / cmdSetCurrent (1..4)
 +	air   bool
++	tag   byte
 +	val   int // cmdSetBrightness (0..255) / cmdSetCurrent (1..4)
  }
  
  // Режим панели — что сейчас должно быть нарисовано.
-@@ -147,6 +148,7 @@ type Clock struct {
+@@ -147,6 +149,8 @@ type Clock struct {
  	faces       []string  // modeFaces: очередь лиц
  	faceIdx     int       // modeFaces: индекс следующего лица
  	faceNext    time.Time // modeFaces: когда рисовать следующее лицо
 +	volAir      bool
++	volTag      byte
  	volPct      int       // modeVolume: какие проценты рисовать
  	volDrawn    bool      // modeVolume: проценты уже на панели
  	volUntil    time.Time // modeVolume: когда вернуть часы
-@@ -227,8 +229,12 @@ func (c *Clock) PlayFaces(faces []string) {
+@@ -227,8 +231,17 @@ func (c *Clock) PlayFaces(faces []string) {
  	c.cmdCh <- clockCmd{kind: cmdPlayFaces, faces: faces}
  }
  
@@ -57,11 +59,16 @@ index 1d8ce6f..f8a5c54 100644
 +	c.cmdCh <- clockCmd{kind: cmdShowVolume, pct: pct, air: true}
 +}
 +
++// ShowTagged distinguishes speech and alarm from ordinary media.
++func (c *Clock) ShowTagged(tag byte, pct int) {
++	c.cmdCh <- clockCmd{kind: cmdShowVolume, pct: pct, tag: tag}
++}
++
 +// ShowVolume temporarily replaces the clock with the local percentage.
  func (c *Clock) ShowVolume(pct int) {
  	c.cmdCh <- clockCmd{kind: cmdShowVolume, pct: pct}
  }
-@@ -278,6 +284,9 @@ func (c *Clock) Serve(ctx context.Context) {
+@@ -278,6 +291,9 @@ func (c *Clock) Serve(ctx context.Context) {
  func (c *Clock) exec(cmd clockCmd) {
  	switch cmd.kind {
  	case cmdPlayFaces:
@@ -71,15 +78,16 @@ index 1d8ce6f..f8a5c54 100644
  		c.mode = modeFaces
  		c.faces = cmd.faces
  		c.faceIdx = 0
-@@ -285,6 +294,7 @@ func (c *Clock) exec(cmd clockCmd) {
+@@ -285,6 +301,8 @@ func (c *Clock) exec(cmd clockCmd) {
  	case cmdShowVolume:
  		c.mode = modeVolume
  		c.volPct = cmd.pct
 +		c.volAir = cmd.air
++		c.volTag = cmd.tag
  		c.volDrawn = false
  		c.volUntil = time.Now().Add(VOLUME_SHOW_MS)
  	case cmdSetBrightness:
-@@ -338,7 +348,7 @@ func (c *Clock) render(now time.Time) {
+@@ -338,7 +356,7 @@ func (c *Clock) render(now time.Time) {
  	case modeVolume:
  		if now.Before(c.volUntil) {
  			if !c.volDrawn {
@@ -88,14 +96,14 @@ index 1d8ce6f..f8a5c54 100644
  					log.Printf("clock: громкость %d: %v", c.volPct, err)
  					c.toTime(now) // не смогли — вернуть часы, а не долбить ошибку каждый тик
  					return
-@@ -557,3 +567,17 @@ func writeBytes(path string, b []byte) error {
+@@ -557,3 +575,20 @@ func writeBytes(path string, b []byte) error {
  	_, err = f.Write(b)
  	return err
  }
 +
 +// Four seven-segment cells. Use uppercase A, lowercase a belongs to the eyes.
 +func (c *Clock) volumeField() []byte {
-+	if !c.volAir {
++	if !c.volAir && c.volTag == 0 {
 +		return c.appendNum(c.volPct)
 +	}
 +	if c.volPct < 0 {
@@ -103,6 +111,9 @@ index 1d8ce6f..f8a5c54 100644
 +	}
 +	digits := c.appendNum(min(100, c.volPct))
 +	field := []byte("A   ")
++	if c.volTag != 0 {
++		field[0] = c.volTag
++	}
 +	copy(field[4-len(digits):], digits)
 +	return field
 +}
@@ -274,6 +285,39 @@ index 4e03656..8eff3d8 100644
 -}
 +// Device nodes are owned by mdev. Never unlink an active SPI device.
 +func (r *Ring) openDev() (*os.File, error) { return os.OpenFile(r.dev, os.O_RDWR, 0) }
+diff --git a/internal/touch/touch.go b/internal/touch/touch.go
+index 92bc19c..633da37 100644
+--- a/internal/touch/touch.go
++++ b/internal/touch/touch.go
+@@ -18,6 +18,13 @@ const DEBOUNCE_MS = 50 * time.Millisecond
+ // Start читает нажатия (value=1) и отдаёт keycode'ы в канал.
+ // Устройство может появиться позже (модуль I2C) — переподключение с паузой.
+ func Start(ctx context.Context, dev string) <-chan uint16 {
++	return start(ctx, dev, false)
++}
++
++// StartPanel sends the release of a volume key with bit 15 set.
++// Retain the original press-only contract for other callers.
++func StartPanel(ctx context.Context, dev string) <-chan uint16 { return start(ctx, dev, true) }
++func start(ctx context.Context, dev string, releases bool) <-chan uint16 {
+ 	codeCh := make(chan uint16, 8)
+ 	go func() {
+ 		last := make(map[uint16]time.Time) // последний принятый код
+@@ -42,6 +49,14 @@ func Start(ctx context.Context, dev string) <-chan uint16 {
+ 					log.Printf("touch: чтение: %v (переподключение)", err)
+ 					break
+ 				}
++				if releases && e.Type == evdev.EV_KEY && e.Value == 0 && (e.Code == 114 || e.Code == 115) {
++					select {
++					case codeCh <- uint16(e.Code) | 0x8000:
++					case <-ctx.Done():
++						d.Close()
++						return
++					}
++				}
+ 				if e.Type == evdev.EV_KEY && e.Value == 1 {
+ 					code := uint16(e.Code)
+ 					// дребезг: тот же код раньше 50 мс — то же нажатие
 diff --git a/main.go b/main.go
 index d79330e..14744a5 100644
 --- a/main.go

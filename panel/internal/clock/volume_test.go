@@ -44,3 +44,16 @@ func TestAirPlayCellsAndReturn(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+func TestVolumeTags(t *testing.T) {
+	c := Clock{}
+	for _, x := range []struct {
+		tag   byte
+		value int
+		s     string
+	}{{'U', 5, "U  5"}, {'T', 10, "T 10"}, {'U', 6, "U  6"}} {
+		c.exec(clockCmd{kind: cmdShowVolume, tag: x.tag, pct: x.value})
+		if got := string(c.volumeField()); got != x.s {
+			t.Fatal(got)
+		}
+	}
+}

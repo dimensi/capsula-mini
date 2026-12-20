@@ -1,0 +1,18 @@
+#!/sbin/openrc-run
+description="Capsula AirPlay 2 and Classic receiver"
+command="/usr/local/lib/capsula-airplay/shairport-sync"
+command_user="shairport-sync:shairport-sync"
+command_args="-c /etc/shairport-sync.conf"
+command_background=yes
+pidfile="/run/shairport-sync.pid"
+start_stop_daemon_args="--make-pidfile --stdout /var/log/shairport-sync.log --stderr /var/log/shairport-sync.log"
+depend() {
+    need localmount net dbus avahi-daemon nqptp
+    after pulseaudio marusia-d
+}
+start_pre() {
+    checkpath --directory --mode 0750 --owner root:shairport-sync /run/marusia-airplay || return 1
+    checkpath --pipe --mode 0620 --owner root:shairport-sync /run/marusia-airplay/metadata || return 1
+    checkpath --file --mode 0640 --owner shairport-sync:shairport-sync /var/log/shairport-sync.log || return 1
+    export LD_LIBRARY_PATH=/usr/local/lib/capsula-airplay
+}

@@ -29,6 +29,7 @@ const (
 )
 
 type board struct {
+	fadeTo chan int
 	btPath dbus.ObjectPath
 	ctx    context.Context
 	player *mpdLink
@@ -150,10 +151,6 @@ func (b *board) Inspect() panel.Observation {
 			case musicBus:
 				o.Bus = pct
 			case "master", "tts", "alarm":
-				// Retain the upstream master's 150% ceiling on the 0..100 visual scale.
-				if s.Name == "master" {
-					pct = toVisual(pct)
-				}
 				pct = min(100, pct)
 				o.Levels[s.Name] = &pct
 			}
@@ -179,9 +176,7 @@ func (b *board) Level(role string, pct int) error {
 		return errors.New("bad level")
 	}
 	switch role {
-	case "master":
-		pct = (pct*VOLUME_MAX_PCT + 50) / 100
-	case "tts", "alarm":
+	case "master", "tts", "alarm":
 	default:
 		return errors.New("bad sink")
 	}
@@ -189,12 +184,21 @@ func (b *board) Level(role string, pct int) error {
 	return err
 }
 func (b *board) Duck(on bool) error {
-	value := "100%"
+	target := 100
 	if on {
-		value = "50%"
+		target = 50
 	}
-	_, err := b.run("set-sink-volume", musicBus, value)
-	return err
+	if b.fadeTo == nil {
+		_, err := b.run("set-sink-volume", musicBus, fmt.Sprintf("%d%%", target))
+		return err
+	}
+	// Only the controller sends requests.
+	select {
+	case <-b.fadeTo:
+	default:
+	}
+	b.fadeTo <- target
+	return nil
 }
 func remote() (dbus.BusObject, error) {
 	conn, err := dbus.SystemBus()
@@ -224,7 +228,7 @@ func (b *board) Transport(source, op string, v int) error {
 		}
 		ctx, cancel := context.WithTimeout(b.ctx, 600*time.Millisecond)
 		defer cancel()
-		method := map[string]string{"volume": "SetAirplayVolume", "pause": "Pause", "resume": "Resume", "stop": "Stop"}[op]
+		method := map[string]string{"volume": "SetAirplayVolume", "pause": "Pause", "resume": "Play", "stop": "Stop", "next": "Next", "previous": "Previous"}[op]
 		if method == "" {
 			return errors.New("invalid operation")
 		}
@@ -240,7 +244,7 @@ func (b *board) Transport(source, op string, v int) error {
 	}
 	if source == "mpd" {
 		// A stalled player must not hold up the privacy key or WS heartbeat.
-		command := map[string]string{"pause": "pause 1", "resume": "pause 0", "stop": "stop"}[op]
+		command := map[string]string{"pause": "pause 1", "resume": "pause 0", "stop": "stop", "next": "next", "previous": "previous"}[op]
 		if command == "" {
 			return errors.New("unknown MPD command")
 		}
@@ -270,14 +274,20 @@ func (b *board) Transport(source, op string, v int) error {
 }
 func (b *board) Display(role string, v int) {
 	if b.clock != nil {
-		if role == "airplay" {
+		vShown := panel.DisplayLevel(role, v)
+		switch role {
+		case "airplay":
 			b.clock.ShowAirPlay(v)
-		} else {
-			b.clock.ShowVolume(v)
+		case "tts":
+			b.clock.ShowTagged('U', vShown)
+		case "alarm":
+			b.clock.ShowTagged('T', vShown)
+		default:
+			b.clock.ShowVolume(vShown)
 		}
 	}
-	if role != "airplay" {
-		b.lights.Flash(volumeColor(v), FLASH_MS)
+	if b.lights != nil {
+		b.lights.Flash(volumeColor(max(0, v)), FLASH_MS)
 	}
 }
 func (b *board) Scene(phase string, blocked bool) {
@@ -295,6 +305,8 @@ func (b *board) Scene(phase string, blocked bool) {
 }
 func serveV1(ctx context.Context, addr, proxyAddr string, player *mpdLink, lights *ring.Ring, display *clock.Clock) {
 	b := &board{ctx: ctx, player: player, lights: lights, clock: display, run: runPulse}
+	b.fadeTo = make(chan int, 1)
+	go b.fade(ctx)
 	s := panel.NewServer()
 	var proxy *mpdproxy.Proxy
 	if proxyAddr != "" {
@@ -303,7 +315,7 @@ func serveV1(ctx context.Context, addr, proxyAddr string, player *mpdLink, light
 	}
 	dirty := make(chan struct{}, 1)
 	go watchPulse(ctx, dirty)
-	if err := s.Run(ctx, addr, b, panel.Feeds{Player: player.statesCh, Dirty: dirty, Keys: touch.Start(ctx, "/dev/input/event0"), Notify: proxy.NotifyVolume}); err != nil {
+	if err := s.Run(ctx, addr, b, panel.Feeds{Player: player.statesCh, Dirty: dirty, Keys: touch.StartPanel(ctx, "/dev/input/event0"), Notify: proxy.NotifyVolume}); err != nil {
 		log.Fatalf("panel-v1: %v", err)
 	}
 }

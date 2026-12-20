@@ -1,0 +1,12 @@
+#!/sbin/openrc-run
+description="PTP clock for AirPlay 2"
+command="/usr/local/lib/capsula-airplay/nqptp"
+command_user="nqptp:nqptp"
+capabilities="^cap_net_bind_service"
+command_background=yes
+pidfile="/run/nqptp.pid"
+start_stop_daemon_args="--make-pidfile"
+depend() {
+    need localmount net
+    before shairport-sync
+}

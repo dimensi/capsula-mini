@@ -142,6 +142,9 @@ type Controller struct {
 	alarm             bool
 	mpd, air          string
 	lastAir           time.Time
+	stream            string
+	pendingAir        *int
+	pendingUntil      time.Time
 	bluetooth, remote bool
 	seen              map[string]Result
 	requestedMute     bool
@@ -198,14 +201,14 @@ func (m *Controller) update() {
 		s.VolumeTarget = "airplay"
 	}
 	s.Controls = []string{}
-	if (s.Source == "bluetooth" && m.btState != "") || s.Source == "mpd" || (s.Source == "airplay" && m.remote) {
+	if (s.Source == "bluetooth" && m.btState != "") || s.Source == "mpd" || (s.Source == "airplay" && m.transportAvailable()) {
 		if s.Playback == "playing" {
 			s.Controls = append(s.Controls, "pause")
 		} else {
 			s.Controls = append(s.Controls, "resume")
 		}
 		s.Controls = append(s.Controls, "stop", "volume")
-	} else if s.Source == "bluetooth" {
+	} else if s.Source == "bluetooth" || (s.Source == "airplay" && m.stream == "Classic") {
 		s.Controls = append(s.Controls, "volume")
 	}
 	want := 100
@@ -306,13 +309,15 @@ func (m *Controller) change(r request) string {
 			if s.Source != "airplay" {
 				return "unavailable"
 			}
-			if !m.remote {
+			if !slices.Contains(s.Controls, "volume") {
 				return "unsupported"
 			}
-			// Only a later pvol may change the displayed sender level.
+			// A pvol confirms the actual player gain. Rapid taps may precede it.
 			if m.hw.Transport("airplay", "volume", *r.Value) != nil {
 				return "error"
 			}
+			m.pendingAir = point(*r.Value)
+			m.pendingUntil = time.Now().Add(550 * time.Millisecond)
 			return "ok"
 		}
 		if s.Levels[r.Target] == nil {
@@ -341,6 +346,14 @@ func (m *Controller) change(r request) string {
 	}
 	return "ok"
 }
+
+// In Shairport 5.8.2 RemoteControl.Available reports DACP only.
+// AP2 sends controls on its event channel. The classic receiver patch
+// applies local volume even if DACP is absent, never transport commands.
+func (m *Controller) transportAvailable() bool {
+	return m.remote || m.stream == "Realtime" || m.stream == "Buffered"
+}
+
 func (m *Controller) key(code uint16) []Command {
 	s := &m.state
 	cmd := func(name, target string) []Command {
@@ -385,12 +398,12 @@ func (m *Controller) key(code uint16) []Command {
 	case 114, 115:
 		role := s.VolumeTarget
 		if v := s.Levels[role]; v != nil {
-			step := 5
-			if code == 114 {
-				step = -5
+			if role == "airplay" && m.pendingAir != nil && time.Now().Before(m.pendingUntil) {
+				v = m.pendingAir
 			}
-			status := m.change(request{Op: "set_level", Target: role, Value: point(max(0, min(100, *v+step)))})
-			if status == "unsupported" {
+			target := keyLevel(role, *v, code == 115)
+			status := m.change(request{Op: "set_level", Target: role, Value: &target})
+			if status == "unsupported" || status == "error" {
 				m.hw.Display(role, *v)
 			}
 		}

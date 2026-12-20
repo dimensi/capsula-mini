@@ -133,11 +133,11 @@ func TestButtonRouting(t *testing.T) {
 	m.update()
 	m.key(114)
 	m.disconnect()
-	want := []string{"master:40", "display:master:40", "display:airplay:50", "display:airplay:50", "airplay:volume:55", "airplay:pause:0", "display:airplay:55", "duck:true", "tts:45", "display:tts:45", "alarm:45", "display:alarm:45", "duck:false"}
+	want := []string{"master:50", "display:master:50", "display:airplay:50", "display:airplay:50", "airplay:volume:55", "airplay:pause:0", "display:airplay:55", "duck:true", "tts:50", "display:tts:50", "alarm:40", "display:alarm:40", "duck:false"}
 	if !reflect.DeepEqual(h.ops, want) {
 		t.Fatal(h.ops)
 	}
-	if *m.state.Levels["master"] != 40 || *m.state.Levels["airplay"] != 55 {
+	if *m.state.Levels["master"] != 50 || *m.state.Levels["airplay"] != 55 {
 		t.Fatal(m.state)
 	}
 }

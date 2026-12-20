@@ -94,7 +94,10 @@ find "$T/lib/modules" -type f -exec chmod 644 {} +
 depmod -b "$T" -a "$K"
 case "${PANEL:-stock}" in
     stock) ;;
-    v1) sh /src/panel/integration/stage.sh "$T" ;;
+    v1|ap2)
+        sh /src/panel/integration/stage.sh "$T"
+        if [[ "$PANEL" == ap2 ]]; then sh /src/ap2/stage.sh "$T"; fi
+        ;;
     *) echo 'Unknown panel profile' >&2; exit 1 ;;
 esac
 python3 scripts/verify.py "$T"

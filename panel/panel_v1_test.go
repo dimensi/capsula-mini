@@ -23,7 +23,7 @@ func TestPulseRoles(t *testing.T) {
 		}
 	}}
 	o := b.Inspect()
-	if o.Mic != "unavailable" || o.Air || o.Bluetooth || o.Bus != 50 || *o.Levels["master"] != 80 || *o.Levels["tts"] != 35 {
+	if o.Mic != "unavailable" || o.Air || o.Bluetooth || o.Bus != 50 || *o.Levels["master"] != 100 || *o.Levels["tts"] != 35 {
 		t.Fatal(o)
 	}
 	if b.Level("airplay", 25) == nil || b.Level("master", 101) == nil {
@@ -32,7 +32,7 @@ func TestPulseRoles(t *testing.T) {
 	if b.Duck(true) != nil || b.Level("master", 55) != nil || b.Level("alarm", 45) != nil || b.Duck(false) != nil {
 		t.Fatal(writes)
 	}
-	want := []string{"set-sink-volume music_bus 50%", "set-sink-volume master 83%", "set-sink-volume alarm 45%", "set-sink-volume music_bus 100%"}
+	want := []string{"set-sink-volume music_bus 50%", "set-sink-volume master 55%", "set-sink-volume alarm 45%", "set-sink-volume music_bus 100%"}
 	if !reflect.DeepEqual(writes, want) {
 		t.Fatal(writes)
 	}

@@ -1,0 +1,20 @@
+diff --git a/remote/remote.c b/remote/remote.c
+index fe8ff7c..287f02d 100644
+--- a/remote/remote.c
++++ b/remote/remote.c
+@@ -509,6 +509,15 @@ int remote_set_integer_percent_volume(const int volume) {
+ }
+ 
+ int remote_set_airplay_volume(double volume) {
++  // A classic sender may have no DACP server or may ignore remote writes.
++  // Use the same single player gain and pvol notification as SET_PARAMETER.
++  if (!(volume == -144.0 || (volume >= -30.0 && volume <= 0.0)))
++    return 0;
++  pthread_rwlock_rdlock(&principal_conn_lock);
++  pthread_cleanup_push(rwlock_unlock, (void *)&principal_conn_lock);
++  if (principal_conn && principal_conn->airplay_type == ap_1)
++    player_volume(volume, principal_conn);
++  pthread_cleanup_pop(1);
+   int handled = 1;
+   int available = 0;
+ #ifdef CONFIG_DACP_CLIENT

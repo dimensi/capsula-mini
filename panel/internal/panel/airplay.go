@@ -17,7 +17,7 @@ import (
 	"time"
 )
 
-// Shairport Sync 5.5.1, metadata/pipe.c. The first pvol field is
+// Shairport Sync 5.5.1 and 5.8.2, metadata/pipe.c. The first pvol field is
 // the sender position; the second is attenuation already applied to the PCM.
 type airEvent struct {
 	code string
@@ -30,6 +30,11 @@ func parseAir(b []byte) (airEvent, bool) {
 	}
 	ev := airEvent{code: string(b[4:8])}
 	switch ev.code {
+	case "styp":
+		switch t := string(b[8:]); t {
+		case "Classic", "Realtime", "Buffered":
+			return airEvent{code: t}, true
+		}
 	case "pbeg", "prsm", "pres", "paus", "pend", "aend":
 		return ev, len(b) == 8
 	case "pvol":
@@ -62,10 +67,14 @@ func (m *Controller) endAir() {
 	m.air = ""
 	m.state.Levels["airplay"] = nil
 	m.remote = false
+	m.stream = ""
+	m.pendingAir = nil
 }
 func (m *Controller) metadata(e airEvent, now time.Time) {
 	m.lastAir = now
 	switch e.code {
+	case "Realtime", "Buffered", "Classic":
+		m.stream = e.code
 	case "pend", "aend":
 		m.endAir()
 	case "paus":
@@ -76,10 +85,10 @@ func (m *Controller) metadata(e airEvent, now time.Time) {
 		if m.air == "" {
 			m.air = "playing"
 		}
-		if e.pct < 0 {
-			m.state.Levels["airplay"] = nil
-		} else {
-			m.state.Levels["airplay"] = point(e.pct)
+		level := max(0, e.pct)
+		m.state.Levels["airplay"] = point(level)
+		if m.pendingAir != nil && (level == *m.pendingAir || now.After(m.pendingUntil)) {
+			m.pendingAir = nil
 		}
 		m.hw.Display("airplay", e.pct)
 	}
