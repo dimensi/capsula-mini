@@ -2,6 +2,8 @@
 # Check a directory returned by ubireader_extract_files, without running its binaries.
 set -euo pipefail
 root=$(realpath "${1:?unpacked rootfs directory}")
+test "$(stat -c '%u:%g:%a' "$root")" = 0:0:755
+test "$(stat -c '%u:%g:%a' "$root/root/.ssh")" = 0:0:700
 python3 scripts/packages.py "$root" check
 (cd "$root"; sha256sum -c -) < locks/w1.sha256
 if [[ "${2:-}" == --offline ]]; then (cd "$root"; sha256sum -c -) < locks/radio.sha256; fi

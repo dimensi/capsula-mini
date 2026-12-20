@@ -9,6 +9,12 @@ def require(ok, msg):
     if not ok:
         raise SystemExit(str(msg))
 
+require(root.stat().st_uid == 0 and root.stat().st_mode & 0o777 == 0o755, 'Root must be 0:0755')
+for name in ('etc', 'usr', 'lib', 'var', 'usr/local', 'etc/init.d'):
+    st = (root / name).stat()
+    require(st.st_uid == 0 and st.st_mode & 0o777 == 0o755, name)
+for name in ('root', 'root/.ssh'):
+    require((root / name).stat().st_mode & 0o777 == 0o700, name)
 services = list((root/'etc/runlevels').glob('*/*'))
 for link in services:
     name = '/etc/init.d/' + link.name

@@ -14,6 +14,9 @@ fi
 test ! -e /out/rootfs.ubi
 sha256sum -c locks/base.sha256
 python3 scripts/packages.py "$T"
+# mktemp creates mode 0700. Non-root services must be able to traverse /.
+chown 0:0 "$T"
+chmod 0755 "$T"
 chroot "$T" /bin/busybox echo 'aarch64 execution works'
 install -m644 locks/world "$T/etc/apk/world"
 printf 'https://dl-cdn.alpinelinux.org/alpine/v3.24/%s\n' main community > "$T/etc/apk/repositories"
@@ -60,6 +63,7 @@ done
 # A password field of '*' permits key authentication on Alpine without a password.
 sed -i 's/^root:[^:]*:/root:*:/' "$T/etc/shadow"
 chmod 640 "$T/etc/shadow"
+sed -i -E '/^(PermitRootLogin|PasswordAuthentication|KbdInteractiveAuthentication)[[:space:]]/d' "$T/etc/ssh/sshd_config"
 sed -i '1iPermitRootLogin prohibit-password\nPasswordAuthentication no\nKbdInteractiveAuthentication no' "$T/etc/ssh/sshd_config"
 
 install -m644 config/{upmpdcli,shairport-sync}.conf "$T/etc/"
@@ -92,6 +96,9 @@ python3 scripts/verify.py "$T"
 # Exercise sshd syntax on disposable host keys only, never include them.
 chroot "$T" /usr/bin/ssh-keygen -A >/dev/null
 chroot "$T" /usr/sbin/sshd -t
+effective=$(chroot "$T" /usr/sbin/sshd -T)
+grep -Eq '^permitrootlogin (prohibit-password|without-password)$' <<< "$effective"
+grep -qx 'passwordauthentication no' <<< "$effective"
 rm -f "$T"/etc/ssh/ssh_host_*
 if [[ "${VERIFY_ONLY:-0}" != 1 ]]; then test -s "$T/root/.ssh/authorized_keys"; fi
 mkdir -p /out
