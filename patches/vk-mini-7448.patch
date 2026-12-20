@@ -1,0 +1,17 @@
+--- a/drivers/bluetooth/hci_aml.c
++++ b/drivers/bluetooth/hci_aml.c
+@@ -377,6 +377,14 @@
+ 	}
+ 
+ 	fw_ver = (u8 *)rsp + AML_EVT_HEAD_SIZE;
++	/* VK Capsula Mini W155S1 stock 0x7448 advertises a bogus feature
++	 * page 2. The controller rejects HCI 0x0c7a with status 0x12.
++	 * Use the kernel's hardware compatibility flag only on this image.
++	 */
++	if (skb->len >= 4 && fw_ver[0] == 0x18 && fw_ver[1] == 0x08 &&
++	    fw_ver[2] == 0x48 && fw_ver[3] == 0x74)
++		hci_set_quirk(hdev, HCI_QUIRK_BROKEN_LOCAL_EXT_FEATURES_PAGE_2);
++
+ 	bt_dev_info(hdev, "fw_version: date = %02x.%02x, number = 0x%02x%02x",
+ 		*(fw_ver + 1), *fw_ver, *(fw_ver + 3), *(fw_ver + 2));
+ 

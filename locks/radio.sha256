@@ -1,0 +1,4 @@
+9450bf9f705c3ec508ccf7f5b5782c17513913526f262fd36ba8cc73537af4ff  lib/firmware/aml/w1_bt_fw_uart.bin
+52f1f270fae78b4838fcef594998256f0eee665fb231041458bdd94d14e62919  lib/modules/6.18.56-vk-mini-a113x/kernel/drivers/bluetooth/hci_uart.ko.zst
+b5373994d06d39ce2b40d1d6926b67aa7fe8b6cfc58c6859e00e5272d74ef5f9  lib/modules/6.18.56-vk-mini-a113x/kernel/net/bluetooth/bnep/bnep.ko.zst
+777d5026515a3ffb5ac71dc1cf40fc15e566d09ac2767a82fe4b6b1f2c95322c  lib/modules/6.18.56-vk-mini-a113x/kernel/net/bluetooth/rfcomm/rfcomm.ko.zst
