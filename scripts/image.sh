@@ -92,6 +92,11 @@ chown -hR 0:0 "$T/lib/modules"
 find "$T/lib/modules" "$T/lib/firmware/aml" "$T/etc/runlevels" -type d -exec chmod 755 {} +
 find "$T/lib/modules" -type f -exec chmod 644 {} +
 depmod -b "$T" -a "$K"
+case "${PANEL:-stock}" in
+    stock) ;;
+    v1) sh /src/panel/integration/stage.sh "$T" ;;
+    *) echo 'Unknown panel profile' >&2; exit 1 ;;
+esac
 python3 scripts/verify.py "$T"
 # Exercise sshd syntax on disposable host keys only, never include them.
 chroot "$T" /usr/bin/ssh-keygen -A >/dev/null

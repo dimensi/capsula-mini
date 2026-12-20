@@ -1,0 +1,24 @@
+# WS v1. Based on mailru-marusia-rootfs @ 0d2c0ca, template/etc/pulse/lva.pa.webrtc
+# No network protocol until local capture is explicitly muted.
+.fail
+load-module module-device-restore
+load-module module-alsa-sink device=hw:0,0 sink_name=alsa_output.hw_0_0
+load-module module-alsa-source device=micboost source_name=alsa_input.micboost control="Mic Boost"
+set-source-mute alsa_input.micboost 1
+load-module module-echo-cancel aec_method=webrtc rate=48000 use_master_format=1 use_volume_sharing=false sink_master=alsa_output.hw_0_0 source_master=alsa_input.micboost sink_name=micboost_echo_cancel_sink source_name=micboost_echo_cancel aec_args="analog_gain_control=0 digital_gain_control=0 noise_suppression=0 transient_noise_suppression=0"
+set-source-mute micboost_echo_cancel 1
+# Duck only music, without rewriting the saved user levels.
+load-module module-virtual-sink sink_name=music_bus master=micboost_echo_cancel_sink use_volume_sharing=false
+set-sink-volume music_bus 65536
+load-module module-virtual-sink sink_name=master master=music_bus use_volume_sharing=false
+load-module module-virtual-sink sink_name=tts master=micboost_echo_cancel_sink use_volume_sharing=false
+load-module module-virtual-sink sink_name=alarm master=micboost_echo_cancel_sink use_volume_sharing=false
+load-module module-virtual-sink sink_name=airplay master=music_bus use_volume_sharing=false
+set-sink-volume airplay 65536
+set-default-source micboost_echo_cancel
+set-default-sink master
+load-module module-native-protocol-unix
+load-module module-native-protocol-tcp listen=127.0.0.1 auth-ip-acl=127.0.0.1
+.nofail
+load-module module-bluetooth-policy
+load-module module-bluez5-discover

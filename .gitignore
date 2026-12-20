@@ -34,3 +34,4 @@ authorized_keys
 hciattach
 shadow
 ssh_host_*
+/panel/integration/panel-arm64

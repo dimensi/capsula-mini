@@ -1,0 +1,7 @@
+
+# Explicit endpoint, no fallback into master if the dedicated role is absent.
+pcm.capsula_airplay {
+    type pulse
+    server "tcp:127.0.0.1:4713"
+    device "airplay"
+}

@@ -1,0 +1,35 @@
+{
+  "baseline": "a113x-baseline-1",
+  "architecture": "aarch64",
+  "kernel": "6.18.56-vk-mini-a113x",
+  "packages": {
+    "alpine-release": "3.24.4-r0",
+    "musl": "1.2.6-r3",
+    "libgcc": "15.2.0-r5",
+    "libstdc++": "15.2.0-r5",
+    "alsa-lib": "1.2.15.3-r0",
+    "libpulse": "17.0-r100",
+    "pulseaudio": "17.0-r100",
+    "webrtc-audio-processing-1": "1.3-r102",
+    "shairport-sync": "5.5.1-r0"
+  },
+  "capture": {
+    "server": "unix:/var/run/pulse/native",
+    "source": "micboost_echo_cancel",
+    "format": "s16le",
+    "channels": 1,
+    "channel_map": ["mono"],
+    "rate": 16000,
+    "frame_ms": 10,
+    "frame_bytes": 320,
+    "fallback": false,
+    "pre_roll_ms": 0,
+    "server_wake_verification": false
+  },
+  "reference": "micboost_echo_cancel_sink",
+  "routes": {
+    "mpd": "master", "bluetooth": "master", "airplay": "airplay",
+    "speech": "tts", "chime": "tts", "timer": "alarm"
+  },
+  "hardware_validated": false
+}

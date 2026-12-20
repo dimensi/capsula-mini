@@ -1,0 +1,324 @@
+diff --git a/go.mod b/go.mod
+index b58d641..02e677c 100644
+--- a/go.mod
++++ b/go.mod
+@@ -4,6 +4,9 @@ go 1.26.0
+ 
+ require (
+ 	github.com/fhs/gompd/v2 v2.3.0
++	github.com/godbus/dbus/v5 v5.2.0
+ 	github.com/gorilla/websocket v1.5.3
+ 	github.com/holoplot/go-evdev v0.0.0-20260909133534-d873ed210bda
+ )
++
++require golang.org/x/sys v0.27.0
+diff --git a/go.sum b/go.sum
+index 0045140..6ba4a8f 100644
+--- a/go.sum
++++ b/go.sum
+@@ -4,3 +4,7 @@ github.com/gorilla/websocket v1.5.3 h1:saDtZ6Pbx/0u+bgYQ3q96pZgCzfhKXGPqt7kZ72aN
+ github.com/gorilla/websocket v1.5.3/go.mod h1:YR8l580nyteQvAITg2hZ9XVh4b55+EU/adAjf1fMHhE=
+ github.com/holoplot/go-evdev v0.0.0-20260909133534-d873ed210bda h1:/5a6e/KLg8R+KhKxK+ze8CPBumoJQwN64KSHksirun0=
+ github.com/holoplot/go-evdev v0.0.0-20260909133534-d873ed210bda/go.mod h1:iHAf8OIncO2gcQ8XOjS7CMJ2aPbX2Bs0wl5pZyanEqk=
++github.com/godbus/dbus/v5 v5.2.0 h1:3WexO+U+yg9T70v9FdHr9kCxYlazaAXUhx2VMkbfax8=
++github.com/godbus/dbus/v5 v5.2.0/go.mod h1:3AAv2+hPq5rdnr5txxxRwiGjPXamgoIHgz9FPBfOp3c=
++golang.org/x/sys v0.27.0 h1:wBqf8DvsY9Y/2P8gAfPDEYNuS30J4lPHJxXSb/nJZ+s=
++golang.org/x/sys v0.27.0/go.mod h1:/VUhepiaJMQUp4+oa/7Zr1D23ma6VTLIYjOOTFZPUcA=
+diff --git a/internal/clock/clock.go b/internal/clock/clock.go
+index 1d8ce6f..f8a5c54 100644
+--- a/internal/clock/clock.go
++++ b/internal/clock/clock.go
+@@ -53,7 +53,8 @@ type clockCmd struct {
+ 	kind  int
+ 	faces []string // cmdPlayFaces
+ 	pct   int      // cmdShowVolume
+-	val   int      // cmdSetBrightness (0..255) / cmdSetCurrent (1..4)
++	air   bool
++	val   int // cmdSetBrightness (0..255) / cmdSetCurrent (1..4)
+ }
+ 
+ // Режим панели — что сейчас должно быть нарисовано.
+@@ -147,6 +148,7 @@ type Clock struct {
+ 	faces       []string  // modeFaces: очередь лиц
+ 	faceIdx     int       // modeFaces: индекс следующего лица
+ 	faceNext    time.Time // modeFaces: когда рисовать следующее лицо
++	volAir      bool
+ 	volPct      int       // modeVolume: какие проценты рисовать
+ 	volDrawn    bool      // modeVolume: проценты уже на панели
+ 	volUntil    time.Time // modeVolume: когда вернуть часы
+@@ -227,8 +229,12 @@ func (c *Clock) PlayFaces(faces []string) {
+ 	c.cmdCh <- clockCmd{kind: cmdPlayFaces, faces: faces}
+ }
+ 
+-// ShowVolume — показать громкость в процентах вместо часов; через
+-// VOLUME_SHOW_MS актор вернёт часы.
++// ShowAirPlay marks the source. A negative value means the sender muted it.
++func (c *Clock) ShowAirPlay(pct int) {
++	c.cmdCh <- clockCmd{kind: cmdShowVolume, pct: pct, air: true}
++}
++
++// ShowVolume temporarily replaces the clock with the local percentage.
+ func (c *Clock) ShowVolume(pct int) {
+ 	c.cmdCh <- clockCmd{kind: cmdShowVolume, pct: pct}
+ }
+@@ -278,6 +284,9 @@ func (c *Clock) Serve(ctx context.Context) {
+ func (c *Clock) exec(cmd clockCmd) {
+ 	switch cmd.kind {
+ 	case cmdPlayFaces:
++		if c.mode == modeVolume && time.Now().Before(c.volUntil) {
++			return
++		}
+ 		c.mode = modeFaces
+ 		c.faces = cmd.faces
+ 		c.faceIdx = 0
+@@ -285,6 +294,7 @@ func (c *Clock) exec(cmd clockCmd) {
+ 	case cmdShowVolume:
+ 		c.mode = modeVolume
+ 		c.volPct = cmd.pct
++		c.volAir = cmd.air
+ 		c.volDrawn = false
+ 		c.volUntil = time.Now().Add(VOLUME_SHOW_MS)
+ 	case cmdSetBrightness:
+@@ -338,7 +348,7 @@ func (c *Clock) render(now time.Time) {
+ 	case modeVolume:
+ 		if now.Before(c.volUntil) {
+ 			if !c.volDrawn {
+-				if err := c.writeText(c.appendNum(c.volPct), false); err != nil {
++				if err := c.writeText(c.volumeField(), false); err != nil {
+ 					log.Printf("clock: громкость %d: %v", c.volPct, err)
+ 					c.toTime(now) // не смогли — вернуть часы, а не долбить ошибку каждый тик
+ 					return
+@@ -557,3 +567,17 @@ func writeBytes(path string, b []byte) error {
+ 	_, err = f.Write(b)
+ 	return err
+ }
++
++// Four seven-segment cells. Use uppercase A, lowercase a belongs to the eyes.
++func (c *Clock) volumeField() []byte {
++	if !c.volAir {
++		return c.appendNum(c.volPct)
++	}
++	if c.volPct < 0 {
++		return []byte("A---")
++	}
++	digits := c.appendNum(min(100, c.volPct))
++	field := []byte("A   ")
++	copy(field[4-len(digits):], digits)
++	return field
++}
+diff --git a/internal/ring/ring.go b/internal/ring/ring.go
+index 7903e15..9372bba 100644
+--- a/internal/ring/ring.go
++++ b/internal/ring/ring.go
+@@ -26,7 +26,7 @@ const (
+ 	DefaultDevice = "/dev/spidev0.0"
+ 	leds          = 12
+ 
+-	animFPS        = 15                      // fps анимированных сцен: темп тика актора = темп кадров
++	animFPS = 15 // fps анимированных сцен: темп тика актора = темп кадров
+ 
+ 	breathePeriod  = 1200 * time.Millisecond // период дыхания сцен
+ 	spinPeriod     = 1200 * time.Millisecond // оборот бегущего диода (thinking)
+@@ -122,8 +122,8 @@ type Ring struct {
+ 	// DMA-буферы: выделяются один раз и живут вечно — их физические
+ 	// страницы не возвращаются ядру и не переиспользуются, что исключает
+ 	// порчу при cache-sync на чужих диапазонах (см. spi.go).
+-	frameBuf []byte // 400 байт: reset + payload + reset
+-	primeBuf []byte // 16 байт primer @1 МГц
++	frameBuf []byte   // 400 байт: reset + payload + reset
++	primeBuf []byte   // 16 байт primer @1 МГц
+ 	spiFile  *os.File // persistent fd на /dev/spidev0.0 (открывается на первом draw)
+ }
+ 
+@@ -208,10 +208,12 @@ func (r *Ring) Flash(c Color, d time.Duration) {
+ 	r.send(&cmd)
+ }
+ 
+-// resolve — вычислить сцену из состояния: solid/эффект (HA) > noconn >
+-// muted > диалог. Чистая функция — состояние не меняет.
++// resolve — вычислить сцену из состояния: mute > solid/эффект (HA) > noconn >
++// диалог. Чистая функция — состояние не меняет.
+ func (r *Ring) resolve() string {
+ 	switch {
++	case r.muted:
++		return "muted"
+ 	case r.haActive:
+ 		switch r.haEffect {
+ 		case HAPulse:
+@@ -224,8 +226,6 @@ func (r *Ring) resolve() string {
+ 		return "solid"
+ 	case r.lvaSeen && !r.lvaLive:
+ 		return "noconn"
+-	case r.muted:
+-		return "muted"
+ 	case r.dialog != "":
+ 		return r.dialog
+ 	default:
+@@ -317,7 +317,7 @@ func fire(now time.Time, c [3]byte, scale float64) [12][3]byte {
+ 	for i := range px {
+ 		slow := math.Sin(2*math.Pi*ms/float64(fireSlowMS) + float64(i)*2.4)
+ 		fast := math.Sin(2*math.Pi*ms/float64(fireFastMS) + float64(i)*5.1)
+-		px[i] = mul(c, (0.55 + 0.35*slow + 0.10*fast) * scale)
++		px[i] = mul(c, (0.55+0.35*slow+0.10*fast)*scale)
+ 	}
+ 	return px
+ }
+@@ -327,7 +327,7 @@ func fire(now time.Time, c [3]byte, scale float64) [12][3]byte {
+ // Чистая: только читает состояние — годится для тестов.
+ func (r *Ring) frame(now time.Time) (key string, px [12][3]byte, animated bool) {
+ 	// вспышка громкости: мгновенный кадр полной яркости → плавный спад
+-	if now.Before(r.overlayTt) {
++	if !r.muted && now.Before(r.overlayTt) {
+ 		k := float64(r.overlayTt.Sub(now)) / float64(r.overlayDur)
+ 		if k > 1 {
+ 			k = 1
+diff --git a/internal/ring/ring_test.go b/internal/ring/ring_test.go
+index ad51d76..3ef1ae0 100644
+--- a/internal/ring/ring_test.go
++++ b/internal/ring/ring_test.go
+@@ -11,7 +11,7 @@ import (
+ 
+ func TestFrameFlashOverridesScene(t *testing.T) {
+ 	r := New("/dev/null", 12)
+-	r.muted = true
++	r.haActive = true
+ 	now := time.Now()
+ 	r.overlayColor = Color{255, 255, 255}
+ 	r.overlayDur = time.Second
+@@ -287,3 +287,15 @@ func TestMutedGetter(t *testing.T) {
+ 		t.Fatal("Muted() = false, want true после SetMuted(true)")
+ 	}
+ }
++
++func TestPrivacyOverridesFlashAndOffline(t *testing.T) {
++	r := New("/dev/null", 12)
++	r.muted = true
++	r.lvaSeen = true
++	r.haActive = true
++	r.overlayTt = time.Now().Add(time.Minute)
++	key, _, _ := r.frame(time.Now())
++	if !strings.HasPrefix(key, "muted@") {
++		t.Fatal(key)
++	}
++}
+diff --git a/internal/ring/spi.go b/internal/ring/spi.go
+index 4e03656..8eff3d8 100644
+--- a/internal/ring/spi.go
++++ b/internal/ring/spi.go
+@@ -23,22 +23,22 @@ package ring
+ import (
+ 	"fmt"
+ 	"os"
+-	"os/exec"
++
+ 	"syscall"
+-	"time"
++
+ 	"unsafe"
+ )
+ 
+ const (
+-	spiDev       = "/dev/spidev0.0"
+-	frameHz      = 3346144
+-	primeHz      = 1000000
+-	primeLen     = 16
+-	resetLen     = 128
+-	frameLen     = resetLen*2 + leds*bytesPerLED // 400: reset + payload + reset
+-	bytesPerLED  = 12                            // 24 бита × 4 SPI-бита / 8
+-	spiMajor     = 153
+-	spiMinor     = 0
++	spiDev      = "/dev/spidev0.0"
++	frameHz     = 3346144
++	primeHz     = 1000000
++	primeLen    = 16
++	resetLen    = 128
++	frameLen    = resetLen*2 + leds*bytesPerLED // 400: reset + payload + reset
++	bytesPerLED = 12                            // 24 бита × 4 SPI-бита / 8
++	spiMajor    = 153
++	spiMinor    = 0
+ )
+ 
+ // encodeByte — байт → 4 байта SPI: бит 0 → 1000b, бит 1 → 1100b.
+@@ -123,6 +123,7 @@ func (r *Ring) draw() error {
+ 		{txBuf: uint64(uintptr(unsafe.Pointer(&r.frameBuf[0]))), len: uint32(len(r.frameBuf)), speed: frameHz, bits: 64},
+ 	}
+ 	if _, _, e := syscall.Syscall(syscall.SYS_IOCTL, r.spiFile.Fd(), iocMessage(len(tx)), uintptr(unsafe.Pointer(&tx[0]))); e != 0 {
++		r.spiClose()
+ 		return fmt.Errorf("SPI_IOC_MESSAGE: %w", e)
+ 	}
+ 	return nil
+@@ -137,24 +138,5 @@ func (r *Ring) spiClose() {
+ 	}
+ }
+ 
+-// openDev — открыть узел; если не создан (mdev не успел) — создаём сами
+-// (mknod), висячий старый узел сносим.
+-func (r *Ring) openDev() (*os.File, error) {
+-	for attempt := 0; attempt < 10; attempt++ {
+-		f, err := os.OpenFile(spiDev, os.O_RDWR, 0)
+-		if err == nil {
+-			return f, nil
+-		}
+-		os.Remove(spiDev)
+-		if err := syscall.Mknod(spiDev, 0620|syscall.S_IFCHR, int(mkdev(spiMajor, spiMinor))); err != nil {
+-			// mknod может не удаться — дать шанс mdev
+-			exec.Command("mdev", "-s").Run()
+-		}
+-		time.Sleep(10 * time.Millisecond)
+-	}
+-	return nil, fmt.Errorf("%s не открылся", spiDev)
+-}
+-
+-func mkdev(major, minor uint32) uint64 {
+-	return uint64(minor)&0xff | uint64(major)&0xfff<<8 | uint64(minor)&0xfff00<<12 | uint64(major)&0xfff00<<32
+-}
++// Device nodes are owned by mdev. Never unlink an active SPI device.
++func (r *Ring) openDev() (*os.File, error) { return os.OpenFile(r.dev, os.O_RDWR, 0) }
+diff --git a/main.go b/main.go
+index d79330e..14744a5 100644
+--- a/main.go
++++ b/main.go
+@@ -242,7 +242,8 @@ const (
+ 
+ func main() {
+ 	mpdAddr := flag.String("mpd", "127.0.0.1:6601", "адрес MPD (за прокси)")
+-	lvaAddr := flag.String("lva", ":6055", "слушать LVA peripheral API на этом адресе; пусто = выключено")
++	v1 := flag.Bool("panel-v1", false, "local panel API v1 and independent AirPlay")
++	lvaAddr := flag.String("lva", "127.0.0.1:6055", "слушать LVA peripheral API на этом адресе; пусто = выключено")
+ 	lvaLight := flag.Bool("lva-light", true, "регистрировать кольцо как light-сущность HA")
+ 	proxyAddr := flag.String("mpdproxy", "127.0.0.1:6600", "слушать MPD-протокол для upmpdcli на этом адресе; пусто = выключено")
+ 	flag.Parse()
+@@ -256,9 +257,12 @@ func main() {
+ 	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
+ 	go func() { <-sigCh; cancel() }()
+ 
++	// Keep UI actors alive until the panel loop has closed both audio gates.
++	uiCtx, stopUI := context.WithCancel(context.WithoutCancel(ctx))
++	defer stopUI()
+ 	// ---------- кольцо ----------
+ 	rg := ring.New(ring.DefaultDevice, 12)
+-	go rg.Serve(ctx)
++	go rg.Serve(uiCtx)
+ 
+ 	// ---------- панель-часы ----------
+ 	var clk *clock.Clock
+@@ -267,7 +271,7 @@ func main() {
+ 		log.Printf("clock: %v — панель-часы выключена", err)
+ 	} else {
+ 		clk = c
+-		go clk.Serve(ctx) // время и возврат после лиц — целиком внутри Clock
++		go clk.Serve(uiCtx) // время и возврат после лиц — целиком внутри Clock
+ 	}
+ 
+ 	// ---------- датчик освещенности ----------
+@@ -297,6 +301,10 @@ func main() {
+ 	// ---------- mpd ----------
+ 	mpdLink := &mpdLink{addr: *mpdAddr, statesCh: make(chan string, 8)}
+ 	go mpdLink.Serve(ctx)
++	if *v1 {
++		serveV1(ctx, *lvaAddr, *proxyAddr, mpdLink, rg, clk)
++		return
++	}
+ 
+ 	// ---------- LVA (периферийный API) ----------
+ 	// Клиент существует ВСЕГДА — инвариант «lvaClient не бывает nil»:
