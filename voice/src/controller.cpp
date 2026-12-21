@@ -76,7 +76,19 @@ void Controller::enableHome(bool bench) {
                 phaseTo(next);
         },
         bench);
+    lab = std::make_unique<Learning>(bench);
+    ha->learning(lab->enabled(), false);
     ha->onAction([this](std::string op, int value) {
+        if (op == "learning") {
+            lab->enable(value);
+            ha->learning(lab->enabled(), inputReady);
+            return;
+        }
+        if (op == "vad") {
+            if (inputReady)
+                lab->vad(value);
+            return;
+        }
         if (!initialized() || !pending.empty())
             return;
         if (op == "show_temperature") {
@@ -110,6 +122,11 @@ void Controller::begin(bool button, bool followup) {
     phaseTo(online ? "listening" : "error");
 }
 void Controller::off() {
+    if (lab && inputReady)
+        lab->clear();
+    inputReady = false;
+    if (ha && lab)
+        ha->learning(lab->enabled(), false);
     if (ha)
         ha->cancel();
     cap.close();
@@ -141,6 +158,8 @@ void Controller::voice() {
 void Controller::phaseTo(std::string name) {
     if (ha && (name == "idle" || name == "error"))
         ha->cancel();
+    if (lab && name != "listening")
+        lab->cancelCommand();
     phase = std::move(name);
     if (phase == "followup")
         endFollowup = Clock::now() + 5s;
@@ -313,6 +332,15 @@ void Controller::frame(const Frame &pcm) {
     if (ha && phase == "idle" && state.at("playback") != "playing")
         ha->ambient(pcm);
     auto h = wake->push(pcm);
+    if (lab) {
+        if (!inputReady) {
+            inputReady = true;
+            ha->learning(lab->enabled(), true);
+        }
+        lab->frame(pcm, h.score, h.astra && !alarm && (phase == "idle" || phase == "error"),
+                   phase == "idle" && !alarm,
+                   h.stop && (alarm || phase == "speaking" || phase == "followup"));
+    }
     if (h.stop && (alarm || phase == "speaking" || phase == "followup" ||
                    (phase == "idle" && state.at("playback") == "playing")))
         act("stop");
@@ -354,6 +382,8 @@ bool Controller::tick() {
     if (consumed)
         frame(pcm);
     explicit_bzero(pcm.data(), sizeof(pcm));
+    if (lab && inputReady)
+        lab->pump();
     return consumed;
 }
 void Controller::simulation(const std::string &cmd) {

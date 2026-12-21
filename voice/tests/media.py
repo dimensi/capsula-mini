@@ -88,7 +88,7 @@ async def main():
             await c.connect(login=True)
             await c.device_info()
             entities, services = await c.list_entities_services()
-            m, s = entities
+            m, s, sw, mic = entities
             assert m.feature_flags == 21509 and services[0].name == "show_temperature"
             states = {}
             c.subscribe_states(lambda r: states.update({r.key: r}))
@@ -97,6 +97,15 @@ async def main():
                 states[m.key].state == State.PLAYING
                 and states[s.key].state == "airplay"
             ), states
+            assert sw.name=="Astra learning" and mic.name=="Microphone ready"
+            assert not states[sw.key].state and not states[mic.key].state
+            c.switch_command(sw.key,True)
+            await asyncio.sleep(.08)
+            assert states[sw.key].state
+            c.switch_command(sw.key,False)
+            await asyncio.sleep(.08)
+            assert not states[sw.key].state
+            print("PASS independent collection switch and microphone state")
             c.media_player_command(m.key, command=Cmd.PAUSE)
             await ack("pause", "airplay")
             assert states[m.key].state == State.PLAYING

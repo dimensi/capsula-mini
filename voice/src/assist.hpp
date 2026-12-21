@@ -14,6 +14,7 @@ class Assist {
     using Action = std::function<void(std::string, int)>;
     void onAction(Action);
     void media(const std::string &source, const std::string &playback, int volume);
+    void learning(bool enabled, bool ready);
     void poll();
     bool connected() const;
     void start(bool followup, bool byButton);

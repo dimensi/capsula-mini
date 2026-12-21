@@ -13,6 +13,7 @@
 #include <cstring>
 #include <fstream>
 #include <iostream>
+#include <ifaddrs.h>
 #include <netinet/tcp.h>
 #include <noise/protocol.h>
 #include <sodium.h>
@@ -33,9 +34,37 @@ void verify(bool ok, const char *msg) {
 void check(int rc) {
     verify(rc == NOISE_ERROR_NONE, "noise");
 }
-char hostname[] = "astra-mini", mac[] = ASTRA_MAC;
-char project[] = "dimensi.astra-mini", version[] = "1.1.0", device[] = "Капсула Мини",
+#ifdef ASTRA_FLEET
+char hostname[64], mac[18], device[96], peer[INET_ADDRSTRLEN];
+char project[] = "dimensi.astra-mini", version[] = "1.2.0",
      vendor[] = "VK", board[] = "Capsula Mini A113X";
+in_addr stationAddress() {
+    std::ifstream config("/etc/astra-mini.conf");
+    config.getline(peer, sizeof peer);
+    config.getline(device, sizeof device);
+    in_addr address{};
+    verify(config && *device && inet_pton(AF_INET, peer, &address) == 1, "station profile");
+    verify(!gethostname(hostname, sizeof hostname) && !strncmp(hostname, "astra-", 6), "node");
+    std::ifstream wlan("/sys/class/net/wlan0/address");
+    wlan.getline(mac, sizeof mac);
+    verify(wlan && strlen(mac) == 17 && strcmp(mac, "00:00:00:00:00:00"), "wlan mac");
+    for (auto &c : mac)
+        if (c >= 'a' && c <= 'f')
+            c -= 'a' - 'A';
+    ifaddrs *head = nullptr;
+    verify(!getifaddrs(&head), "interfaces");
+    std::unique_ptr<ifaddrs, decltype(&freeifaddrs)> owner(head, freeifaddrs);
+    for (auto *p = head; p; p = p->ifa_next)
+        if (p->ifa_addr && p->ifa_addr->sa_family == AF_INET && !strcmp(p->ifa_name, "wlan0"))
+            return reinterpret_cast<sockaddr_in *>(p->ifa_addr)->sin_addr;
+    throw std::runtime_error("waiting for wlan0");
+}
+#define ASTRA_PEER peer
+#else
+char hostname[] = "astra-mini", mac[] = ASTRA_MAC;
+char project[] = "dimensi.astra-mini", version[] = "1.2.0", device[] = "Капсула Мини",
+     vendor[] = "VK", board[] = "Capsula Mini A113X";
+#endif
 char word[] = "Астра";
 const uint32_t caps = 1 | 2 | 4;
 template <class M> auto decode(const ProtobufCMessageDescriptor &desc, std::span<uint8_t> payload) {
@@ -59,7 +88,8 @@ struct Assist::Impl {
     Action action;
     std::string source, playback;
     int volume = -1;
-    bool states = false;
+    bool states = false, collecting = false, ready = false;
+    static constexpr uint32_t labKey = 0x4c414231, readyKey = 0x4d494331;
     std::array<uint8_t, 32> key{};
     Bytes incoming;
     NoiseCipherState *tx = nullptr, *rx = nullptr;
@@ -90,12 +120,16 @@ struct Assist::Impl {
         std::ifstream f(bench ? "/tmp/bench.psk" : "/etc/astra-mini.psk", std::ios::binary);
         verify(bool(f.read(reinterpret_cast<char *>(key.data()), key.size())) && f.peek() == EOF,
                "key");
+        sockaddr_in addr{};
+        addr.sin_family = AF_INET;
+#ifdef ASTRA_FLEET
+        addr.sin_addr = stationAddress();
+#else
+        addr.sin_addr.s_addr = inet_addr(bench ? "127.0.0.1" : ASTRA_BIND);
+#endif
         listener = socket(AF_INET, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
         int yes = 1;
         setsockopt(listener, SOL_SOCKET, SO_REUSEADDR, &yes, sizeof(yes));
-        sockaddr_in addr{};
-        addr.sin_family = AF_INET;
-        addr.sin_addr.s_addr = inet_addr(bench ? "127.0.0.1" : ASTRA_BIND);
         addr.sin_port = htons(bench ? 16053 : 6053);
         if (listener < 0 || bind(listener, reinterpret_cast<sockaddr *>(&addr), sizeof(addr)) ||
             listen(listener, 3)) {
@@ -145,8 +179,8 @@ struct Assist::Impl {
         if (!hello) {
             verify(body.empty(), "client-hello");
             Bytes h{1};
-            h.insert(h.end(), hostname, hostname + sizeof(hostname));
-            h.insert(h.end(), mac, mac + sizeof(mac));
+            h.insert(h.end(), hostname, hostname + strlen(hostname) + 1);
+            h.insert(h.end(), mac, mac + strlen(mac) + 1);
             writeFrame(h);
             hello = true;
             return;
@@ -220,6 +254,8 @@ struct Assist::Impl {
             }
             break;
         case 11: // Server VAD confirmed onset.
+            if (action)
+                action("vad", 1);
             waitingForSpeech = false;
             break;
         case 12:
@@ -227,6 +263,8 @@ struct Assist::Impl {
         case 5:
             waitingForSpeech = false;
             if (acceptAudio) {
+                if (action)
+                    action("vad", 0);
                 if (int(ev.event_type) == 12) {
                     VoiceAssistantAudio end = VOICE_ASSISTANT_AUDIO__INIT;
                     end.end = true;
@@ -281,7 +319,31 @@ struct Assist::Impl {
         t.n_args = 1;
         t.args = &ptr;
         transmit(41, &t.base);
+        ListEntitiesSwitchResponse sw = LIST_ENTITIES_SWITCH_RESPONSE__INIT;
+        static char labId[] = "astra_learning", labName[] = "Astra learning";
+        sw.key = labKey;
+        sw.object_id = labId;
+        sw.name = labName;
+        transmit(17, &sw.base);
+        ListEntitiesBinarySensorResponse sensor = LIST_ENTITIES_BINARY_SENSOR_RESPONSE__INIT;
+        static char readyId[] = "microphone_ready", readyName[] = "Microphone ready";
+        sensor.key = readyKey;
+        sensor.object_id = readyId;
+        sensor.name = readyName;
+        transmit(12, &sensor.base);
         transmit(kIdListEntitiesDoneResponse);
+    }
+    void publishLearning() {
+        if (!states)
+            return;
+        SwitchStateResponse sw = SWITCH_STATE_RESPONSE__INIT;
+        sw.key = labKey;
+        sw.state = collecting;
+        transmit(26, &sw.base);
+        BinarySensorStateResponse s = BINARY_SENSOR_STATE_RESPONSE__INIT;
+        s.key = readyKey;
+        s.state = ready;
+        transmit(21, &s.base);
     }
     void publishMedia() {
         if (!states || source.empty())
@@ -389,8 +451,16 @@ struct Assist::Impl {
             break;
         case kIdSubscribeStatesRequest:
             states = true;
+            publishLearning();
             publishMedia();
             break;
+        case 33: {
+            auto r = decode<SwitchCommandRequest>(switch_command_request__descriptor, payload);
+            if (action && !r->device_id && r->key == labKey)
+                action("learning", r->state);
+            publishLearning();
+            break;
+        }
         case kIdMediaPlayerCommandRequest: {
             auto r = decode<MediaPlayerCommandRequest>(media_player_command_request__descriptor,
                                                        payload);
@@ -536,6 +606,17 @@ void Assist::media(const std::string &source, const std::string &playback, int v
     p->volume = volume;
     try {
         p->publishMedia();
+    } catch (const std::exception &) {
+        p->drop();
+    }
+}
+void Assist::learning(bool enabled, bool ready) {
+    if (enabled == p->collecting && ready == p->ready)
+        return;
+    p->collecting = enabled;
+    p->ready = ready;
+    try {
+        p->publishLearning();
     } catch (const std::exception &) {
         p->drop();
     }

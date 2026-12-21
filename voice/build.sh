@@ -2,7 +2,7 @@
 set -eu
 cd "$(dirname "$0")"
 umask 077
-python3 configure.py device
+python3 configure.py "${ASTRA_MODE:-device}"
 python3 wire.py
 ./local.sh sh -ec '
   test "$(uname -m)" = aarch64

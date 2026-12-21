@@ -5,6 +5,7 @@
 using Frame = std::array<int16_t, 160>;
 struct Hits {
     bool astra, stop;
+    int score = -1000;
 };
 class Wake {
     struct Engine;

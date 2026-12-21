@@ -53,4 +53,6 @@ class PanelTest(unittest.TestCase):
         for name in ('compile.sh', 'stage.sh', 'shairport.init', 'nqptp.init'):
             subprocess.run(['sh', '-n', Path('ap2') / name], check=True)
         self.assertIn('service_type = "airplay2"', Path('ap2/shairport-sync.conf').read_text())
+        self.assertIn('volume_range_db = 60;', Path('ap2/shairport-sync.conf').read_text())
+        self.assertNotIn('volume_control_profile =', Path('ap2/shairport-sync.conf').read_text())
         self.assertIn('ignore_volume_control = "no"', Path('ap2/shairport-sync.conf').read_text())

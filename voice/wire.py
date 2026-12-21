@@ -7,6 +7,11 @@ root = Path(".build/tr/buildroot/package/thirdreality/linux-voice-assistant-cpp"
 source = (root / "proto/api.proto").read_text()
 keep = {
     "HelloResponse": None,
+    "ListEntitiesBinarySensorResponse":{"object_id","name","key"},
+    "BinarySensorStateResponse":None,
+    "ListEntitiesSwitchResponse":{"object_id","name","key"},
+    "SwitchStateResponse":None,
+    "SwitchCommandRequest":None,
     "MediaPlayerState": None,
     "MediaPlayerCommand": None,
     "ListEntitiesMediaPlayerResponse": {"object_id","name","key","feature_flags","supports_pause"},

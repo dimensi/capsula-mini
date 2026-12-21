@@ -44,7 +44,7 @@ done
 sed -i -E 's/^(pulse-access:[^:]*:[^:]*:).*/\1root,mpd/' "$T/etc/group"
 install -d -m711 "$T/var/empty"
 install -d -m700 "$T/root" "$T/root/.ssh"
-# Only a public SSH key and optional iwd profiles may enter a provisioned image.
+# The station management identity contributes only its public key.
 if [[ -e /board/authorized_keys ]]; then
     test ! -L /board/authorized_keys
     grep -qE 'BEGIN .*PRIVATE|PRIVATE KEY' /board/authorized_keys && exit 1
@@ -100,6 +100,10 @@ case "${PANEL:-stock}" in
         ;;
     *) echo 'Unknown panel profile' >&2; exit 1 ;;
 esac
+if [[ -d /board/station ]]; then
+    [[ "$PANEL" == ap2 && ! -e /board/bad-pebs.txt ]]
+    bash /src/station/stage.sh "$T"
+fi
 python3 scripts/verify.py "$T"
 # Exercise sshd syntax on disposable host keys only, never include them.
 chroot "$T" /usr/bin/ssh-keygen -A >/dev/null
@@ -109,6 +113,11 @@ grep -Eq '^permitrootlogin (prohibit-password|without-password)$' <<< "$effectiv
 grep -qx 'passwordauthentication no' <<< "$effective"
 rm -f "$T"/etc/ssh/ssh_host_*
 if [[ "${VERIFY_ONLY:-0}" != 1 ]]; then test -s "$T/root/.ssh/authorized_keys"; fi
+# A freshly generated per-device key pins the first Wi-Fi connection.
+if [[ -d /board/station ]]; then
+    install -m600 /board/station/ssh_host_ed25519_key "$T/etc/ssh/"
+    chroot "$T" /usr/sbin/sshd -t
+fi
 mkdir -p /out
 mkfs.ubifs -r "$T" -m 2048 -e 126976 -c 1600 -x zstd -o /tmp/rootfs.ubifs
 cat >/tmp/ubinize.ini <<INI

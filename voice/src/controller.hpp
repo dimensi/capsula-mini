@@ -1,5 +1,6 @@
 #pragma once
 #include "assist.hpp"
+#include "learning.hpp"
 #include "wake.hpp"
 #include <chrono>
 #include <functional>
@@ -38,6 +39,8 @@ struct Controller {
     std::function<void(std::string)> send;
     std::unique_ptr<Wake> wake;
     std::unique_ptr<Assist> ha;
+    std::unique_ptr<Learning> lab;
+    bool inputReady = false;
     void begin(bool button, bool followup = false);
     Json state;
     std::string phase = "idle", pending;

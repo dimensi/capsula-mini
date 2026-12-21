@@ -45,4 +45,4 @@ verify image offline verify-offline:
 
 test:
 	python3 -m unittest discover -s tests -v
-	for f in scripts/*.sh ap2/build.sh; do bash -n "$$f" || exit 1; done
+	for f in scripts/*.sh station/*.sh ap2/build.sh; do bash -n "$$f" || exit 1; done

@@ -9,6 +9,12 @@ import sys
 if sys.argv[1:] == ["test"]:
     bind = peer = "127.0.0.1"
     mac = "02:00:00:00:00:01"
+elif sys.argv[1:] == ["fleet"]:
+    for name in ("astra", "astra_weights", "hvatit", "hvatit_weights"):
+        if not Path(".build/models", name + ".h").is_file():
+            raise FileNotFoundError(name)
+    Path(".build/device.hpp").write_text("#define ASTRA_FLEET 1\n")
+    sys.exit()
 elif sys.argv[1:] == ["device"]:
     bind = IPv4Address(os.environ["ASTRA_BIND"])
     peer = IPv4Address(os.environ["ASTRA_PEER"])
@@ -31,7 +37,7 @@ elif sys.argv[1:] == ["device"]:
         if not Path(".build/models", header).is_file():
             raise FileNotFoundError(header)
 else:
-    raise SystemExit("Expected test or device")
+    raise SystemExit("Expected test, fleet or device")
 
 Path(".build/device.hpp").write_text(
     f'#define ASTRA_MAC "{mac}"\n#define ASTRA_BIND "{bind}"\n#define ASTRA_PEER "{peer}"\n'

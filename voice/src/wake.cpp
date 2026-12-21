@@ -44,7 +44,7 @@ Hits Wake::push(const Frame &frame) {
     explicit_bzero(q, sizeof(q));
     if (e.lab5.phase)
         return {};
-    Hits edges{a && !e.wasAstra, h && !e.wasStop};
+    Hits edges{a && !e.wasAstra, h && !e.wasStop, int(e.lab5.score * 10)};
     e.wasAstra = a;
     e.wasStop = h;
     return edges;
