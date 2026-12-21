@@ -1,0 +1,2 @@
+FROM astra-mini-voice:3.24
+RUN apk add --no-cache py3-pip py3-cryptography py3-protobuf py3-cffi && SKIP_CYTHON=1 pip install --break-system-packages --no-cache-dir aioesphomeapi==46.30.0

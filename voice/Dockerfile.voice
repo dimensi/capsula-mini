@@ -1,0 +1,3 @@
+FROM astra-mini-test:3.24
+RUN apk add --no-cache protobuf protobuf-c-dev protobuf-c-compiler autoconf automake libtool
+RUN apk add --no-cache libsodium-dev libsodium-static

@@ -1,0 +1,14 @@
+.build/
+dist/
+__pycache__/
+.ruff_cache/
+*.psk
+*.pcm
+*.wav
+*.tflite
+*.npz
+*.onnx
+*_weights.h
+device.hpp
+.env
+.env.*

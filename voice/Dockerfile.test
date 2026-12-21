@@ -1,0 +1,2 @@
+FROM astra-mini-build:3.24
+RUN apk add --no-cache pulseaudio pulseaudio-utils && test -f /usr/lib/pulseaudio/modules/module-pipe-source.so

@@ -1,0 +1,18 @@
+#!/sbin/openrc-run
+description="Astra local wake and Home Assistant voice satellite"
+supervisor=supervise-daemon
+command="/usr/local/bin/astra-mini"
+command_args="--home"
+command_user="astra:astra"
+respawn_delay=4
+respawn_max=0
+output_log="/dev/null"
+error_log="/run/astra-mini.log"
+depend() {
+    need localmount marusia-d pulseaudio
+    after networking iwd
+}
+start_pre() {
+    checkpath -f -m 0600 -o astra:astra /run/astra-mini.log
+    test -s /etc/astra-mini.psk
+}
