@@ -2,6 +2,9 @@ package clock
 
 import "time"
 
+// One ASCII cell in linedisp/message selects the degree glyph in map_seg7.
+const degreeSlot byte = '^'
+
 // The actor acknowledges a successful sysfs write, not just queueing a command.
 func (c *Clock) ShowTemperature(value int) bool {
 	if value < -60 || value > 60 {
@@ -41,8 +44,7 @@ func (c *Clock) renderTemperature(now time.Time) {
 		return
 	}
 	if !c.tempDrawn {
-		// Uppercase C is the built-in glyph. A UTF-8 degree sign occupies two cells.
-		if c.writeText(append(c.appendNum(c.temp), 'C'), false) != nil {
+		if c.registerGlyphs() != nil || c.writeText(append(c.appendNum(c.temp), degreeSlot), false) != nil {
 			c.toTime(now)
 			return
 		}
