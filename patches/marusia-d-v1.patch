@@ -25,11 +25,23 @@ index 0045140..6ba4a8f 100644
 +golang.org/x/sys v0.27.0 h1:wBqf8DvsY9Y/2P8gAfPDEYNuS30J4lPHJxXSb/nJZ+s=
 +golang.org/x/sys v0.27.0/go.mod h1:/VUhepiaJMQUp4+oa/7Zr1D23ma6VTLIYjOOTFZPUcA=
 diff --git a/internal/clock/clock.go b/internal/clock/clock.go
-index 1d8ce6f..62be3be 100644
+index 1d8ce6f..e24010a 100644
 --- a/internal/clock/clock.go
 +++ b/internal/clock/clock.go
-@@ -53,7 +53,9 @@ type clockCmd struct {
+@@ -43,6 +43,8 @@ const (
+ const (
+ 	cmdPlayFaces = iota
+ 	cmdShowVolume
++	cmdTemperature
++	cmdClearTemperature
+ 	cmdSetBrightness
+ 	cmdSetCurrent
+ )
+@@ -51,18 +53,22 @@ const (
+ // запись sysfs занимает миллисекунды, ошибки актор логирует сам.
+ type clockCmd struct {
  	kind  int
++	reply chan bool
  	faces []string // cmdPlayFaces
  	pct   int      // cmdShowVolume
 -	val   int      // cmdSetBrightness (0..255) / cmdSetCurrent (1..4)
@@ -39,16 +51,32 @@ index 1d8ce6f..62be3be 100644
  }
  
  // Режим панели — что сейчас должно быть нарисовано.
-@@ -147,6 +149,8 @@ type Clock struct {
+ type modeT int
+ 
+ const (
+-	modeTime   modeT = iota // часы ЧЧ:ММ
+-	modeFaces               // анимация лиц
+-	modeVolume              // проценты громкости
++	modeTime  modeT = iota // часы ЧЧ:ММ
++	modeFaces              // анимация лиц
++	modeTemperature
++	modeVolume // проценты громкости
+ )
+ 
+ // Глифы лиц: GLYPH_MASKS — буква → маска сегментов. Буква и есть код в
+@@ -147,6 +153,11 @@ type Clock struct {
  	faces       []string  // modeFaces: очередь лиц
  	faceIdx     int       // modeFaces: индекс следующего лица
  	faceNext    time.Time // modeFaces: когда рисовать следующее лицо
++	temp        int
++	tempUntil   time.Time
++	tempDrawn   bool
 +	volAir      bool
 +	volTag      byte
  	volPct      int       // modeVolume: какие проценты рисовать
  	volDrawn    bool      // modeVolume: проценты уже на панели
  	volUntil    time.Time // modeVolume: когда вернуть часы
-@@ -227,8 +231,17 @@ func (c *Clock) PlayFaces(faces []string) {
+@@ -227,8 +238,17 @@ func (c *Clock) PlayFaces(faces []string) {
  	c.cmdCh <- clockCmd{kind: cmdPlayFaces, faces: faces}
  }
  
@@ -68,17 +96,39 @@ index 1d8ce6f..62be3be 100644
  func (c *Clock) ShowVolume(pct int) {
  	c.cmdCh <- clockCmd{kind: cmdShowVolume, pct: pct}
  }
-@@ -278,6 +291,9 @@ func (c *Clock) Serve(ctx context.Context) {
+@@ -266,6 +286,9 @@ func (c *Clock) Serve(ctx context.Context) {
+ 		case cmd := <-c.cmdCh:
+ 			c.exec(cmd)
+ 			c.render(time.Now())
++			if cmd.reply != nil {
++				cmd.reply <- c.mode == modeTemperature && c.tempDrawn
++			}
+ 		case <-tick.C:
+ 			c.render(time.Now())
+ 		}
+@@ -278,13 +301,30 @@ func (c *Clock) Serve(ctx context.Context) {
  func (c *Clock) exec(cmd clockCmd) {
  	switch cmd.kind {
  	case cmdPlayFaces:
-+		if c.mode == modeVolume && time.Now().Before(c.volUntil) {
++		if c.overlayActive(time.Now()) {
 +			return
 +		}
  		c.mode = modeFaces
  		c.faces = cmd.faces
  		c.faceIdx = 0
-@@ -285,6 +301,8 @@ func (c *Clock) exec(cmd clockCmd) {
+ 		c.faceNext = time.Time{} // нулевое время → render нарисует сразу
++	case cmdTemperature:
++		if c.mode == modeVolume && time.Now().Before(c.volUntil) {
++			return
++		}
++		c.mode = modeTemperature
++		c.temp = cmd.val
++		c.tempUntil = time.Now().Add(6 * time.Second)
++		c.tempDrawn = false
++	case cmdClearTemperature:
++		if c.mode == modeTemperature {
++			c.tempUntil = time.Time{}
++		}
  	case cmdShowVolume:
  		c.mode = modeVolume
  		c.volPct = cmd.pct
@@ -87,7 +137,12 @@ index 1d8ce6f..62be3be 100644
  		c.volDrawn = false
  		c.volUntil = time.Now().Add(VOLUME_SHOW_MS)
  	case cmdSetBrightness:
-@@ -338,7 +356,7 @@ func (c *Clock) render(now time.Time) {
+@@ -335,10 +375,12 @@ func (c *Clock) render(now time.Time) {
+ 			log.Printf("clock: лицо %s: %v", f, err)
+ 			c.toTime(now) // ошибка отыгрыша — сразу часы, анимацию бросаем
+ 		}
++	case modeTemperature:
++		c.renderTemperature(now)
  	case modeVolume:
  		if now.Before(c.volUntil) {
  			if !c.volDrawn {
@@ -96,7 +151,7 @@ index 1d8ce6f..62be3be 100644
  					log.Printf("clock: громкость %d: %v", c.volPct, err)
  					c.toTime(now) // не смогли — вернуть часы, а не долбить ошибку каждый тик
  					return
-@@ -557,3 +575,20 @@ func writeBytes(path string, b []byte) error {
+@@ -557,3 +599,20 @@ func writeBytes(path string, b []byte) error {
  	_, err = f.Write(b)
  	return err
  }

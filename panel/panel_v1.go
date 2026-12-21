@@ -166,8 +166,10 @@ func (b *board) Inspect() panel.Observation {
 		}
 	}
 	b.btPath, o.BTState = b.findBT(sources)
-	if o.Air {
-		o.Remote = b.remoteAvailable()
+	if b.ctx != nil {
+		if obj, err := remote(); err == nil {
+			readAirStatus(b.ctx, obj, &o)
+		}
 	}
 	return o
 }
@@ -205,17 +207,7 @@ func remote() (dbus.BusObject, error) {
 	if err != nil {
 		return nil, err
 	}
-	return conn.Object("org.gnome.ShairportSync", "/org/gnome/ShairportSync"), nil
-}
-func (b *board) remoteAvailable() bool {
-	obj, err := remote()
-	if err != nil {
-		return false
-	}
-	ctx, cancel := context.WithTimeout(b.ctx, 300*time.Millisecond)
-	defer cancel()
-	var v dbus.Variant
-	return obj.CallWithContext(ctx, "org.freedesktop.DBus.Properties.Get", dbus.FlagNoAutoStart, remoteIF, "Available").Store(&v) == nil && v.Value() == true
+	return conn.Object(shairportName, shairportPath), nil
 }
 func (b *board) Transport(source, op string, v int) error {
 	if source == "bluetooth" {
@@ -226,21 +218,7 @@ func (b *board) Transport(source, op string, v int) error {
 		if err != nil {
 			return err
 		}
-		ctx, cancel := context.WithTimeout(b.ctx, 600*time.Millisecond)
-		defer cancel()
-		method := map[string]string{"volume": "SetAirplayVolume", "pause": "Pause", "resume": "Play", "stop": "Stop", "next": "Next", "previous": "Previous"}[op]
-		if method == "" {
-			return errors.New("invalid operation")
-		}
-		var args []any
-		if op == "volume" {
-			db := float64(v)*0.3 - 30
-			if v == 0 {
-				db = -144
-			}
-			args = []any{db}
-		}
-		return obj.CallWithContext(ctx, remoteIF+"."+method, dbus.FlagNoAutoStart, args...).Err
+		return airCommand(b.ctx, obj, op, v)
 	}
 	if source == "mpd" {
 		// A stalled player must not hold up the privacy key or WS heartbeat.
@@ -290,8 +268,14 @@ func (b *board) Display(role string, v int) {
 		b.lights.Flash(volumeColor(max(0, v)), FLASH_MS)
 	}
 }
+func (b *board) Temperature(v int) bool {
+	return b.clock != nil && b.clock.ShowTemperature(v)
+}
 func (b *board) Scene(phase string, blocked bool) {
 	b.lights.SetMuted(blocked)
+	if blocked && b.clock != nil {
+		b.clock.ClearTemperature()
+	}
 	switch phase {
 	case "alarm":
 		phase = "thinking"
@@ -315,7 +299,27 @@ func serveV1(ctx context.Context, addr, proxyAddr string, player *mpdLink, light
 	}
 	dirty := make(chan struct{}, 1)
 	go watchPulse(ctx, dirty)
+	go watchAirStatus(ctx, dirty)
 	if err := s.Run(ctx, addr, b, panel.Feeds{Player: player.statesCh, Dirty: dirty, Keys: touch.StartPanel(ctx, "/dev/input/event0"), Notify: proxy.NotifyVolume}); err != nil {
 		log.Fatalf("panel-v1: %v", err)
 	}
+}
+
+// Shairport maps Play to the AP2 event channel. Resume is DACP only.
+func airCommand(ctx context.Context, obj dbus.BusObject, op string, v int) error {
+	ctx, cancel := context.WithTimeout(ctx, 600*time.Millisecond)
+	defer cancel()
+	method := map[string]string{"volume": "SetAirplayVolume", "pause": "Pause", "resume": "Play", "stop": "Stop", "next": "Next", "previous": "Previous"}[op]
+	if method == "" {
+		return errors.New("invalid operation")
+	}
+	var args []any
+	if op == "volume" {
+		db := float64(v)*0.3 - 30
+		if v == 0 {
+			db = -144
+		}
+		args = []any{db}
+	}
+	return obj.CallWithContext(ctx, remoteIF+"."+method, dbus.FlagNoAutoStart, args...).Err
 }

@@ -124,32 +124,35 @@ type Hardware interface {
 	Gate(bool) bool // true requests a closed microphone; returns verification
 	Transport(string, string, int) error
 	Display(string, int)
+	Temperature(int) bool
 	Scene(string, bool)
 }
 type Observation struct {
-	BTState        string
-	Levels         map[string]*int
-	Mic            string
-	Bus            int // -1 if unavailable
-	Air, Bluetooth bool
-	Remote         bool
+	BTState                         string
+	Levels                          map[string]*int
+	Mic                             string
+	Bus                             int // -1 if unavailable
+	Air, Bluetooth                  bool
+	Remote                          bool
+	AirStream, AirPlayer, AirSender string
 }
 type Controller struct {
-	btState           string
-	hw                Hardware
-	state             State
-	phase             string
-	alarm             bool
-	mpd, air          string
-	lastAir           time.Time
-	stream            string
-	pendingAir        *int
-	pendingUntil      time.Time
-	bluetooth, remote bool
-	seen              map[string]Result
-	requestedMute     bool
-	bus               int
-	lastScene         string
+	btState            string
+	hw                 Hardware
+	state              State
+	phase              string
+	alarm              bool
+	mpd, air           string
+	lastAir            time.Time
+	stream             string
+	lastSender, sender string
+	pendingAir         *int
+	pendingUntil       time.Time
+	bluetooth, remote  bool
+	seen               map[string]Result
+	requestedMute      bool
+	bus                int
+	lastScene          string
 }
 
 func New(hw Hardware) *Controller {
@@ -279,23 +282,22 @@ func (m *Controller) observe(o Observation, now time.Time) {
 	if m.state.Mic != "ready" && m.phase != "speaking" {
 		m.phase = "idle"
 	}
-	// Recover missed FIFO start/end events from the actual dedicated playback sink.
-	if now.Sub(m.lastAir) > 4*time.Second && o.Bus >= 0 {
-		if o.Air && m.air == "" {
-			m.air = "playing"
-		}
-		if !o.Air && m.air != "" {
-			m.endAir()
-		}
-	}
+	m.observeAir(o, now)
 	m.update()
 }
 func (m *Controller) change(r request) string {
 	s := &m.state
-	if r.Op != "set_level" && r.Value != nil {
+	if r.Op != "set_level" && r.Op != "show_temperature" && r.Value != nil {
 		return "invalid"
 	}
 	switch r.Op {
+	case "show_temperature":
+		if r.Target != "outdoor" || r.Value == nil || *r.Value < -60 || *r.Value > 60 {
+			return "invalid"
+		}
+		if s.Mic != "ready" || !m.hw.Temperature(*r.Value) {
+			return "unavailable"
+		}
 	case "mic_off":
 		if r.Target != "" {
 			return "invalid"

@@ -27,6 +27,10 @@ func (h *fake) Level(role string, v int) error {
 	}
 	return nil
 }
+func (h *fake) Temperature(v int) bool {
+	h.ops = append(h.ops, fmt.Sprintf("temperature:%d", v))
+	return !h.fail
+}
 func (h *fake) Display(role string, v int) {
 	h.ops = append(h.ops, fmt.Sprintf("display:%s:%d", role, v))
 }

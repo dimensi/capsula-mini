@@ -68,21 +68,29 @@ func (m *Controller) endAir() {
 	m.state.Levels["airplay"] = nil
 	m.remote = false
 	m.stream = ""
+	m.sender = ""
 	m.pendingAir = nil
 }
 func (m *Controller) metadata(e airEvent, now time.Time) {
-	m.lastAir = now
+	if e.code == "aend" {
+		// End of activity also happens during PAUSE. Only pend ends a stream.
+		return
+	}
+	if e.code != "pvol" {
+		m.lastAir = now
+	}
 	switch e.code {
 	case "Realtime", "Buffered", "Classic":
 		m.stream = e.code
-	case "pend", "aend":
+	case "pend":
 		m.endAir()
 	case "paus":
 		m.air = "paused"
 	case "pbeg", "prsm", "pres":
+		m.sender = ""
 		m.air = "playing"
 	case "pvol":
-		if m.air == "" {
+		if m.air == "" && m.sender != "Stopped" {
 			m.air = "playing"
 		}
 		level := max(0, e.pct)
@@ -214,4 +222,52 @@ func (p pipeReader) Read(buf []byte) (int, error) {
 		return n, nil
 	}
 	return 0, p.ctx.Err()
+}
+
+// RemoteControl.PlayerState follows pbeg/paus/pres/pend. The sender's
+// AdvancedRemoteControl.PlaybackStatus may survive teardown in Shairport
+// 5.8.2. Only apply changes within the current Realtime session.
+func (m *Controller) observeAir(o Observation, now time.Time) {
+	previous := m.lastSender
+	if o.AirSender != "" {
+		m.lastSender = o.AirSender
+	}
+	switch o.AirPlayer {
+	case "Stopped":
+		m.endAir()
+		return
+	case "Playing", "Paused":
+		if o.AirStream == "Realtime" || o.AirStream == "Buffered" || o.AirStream == "Classic" {
+			if m.stream != o.AirStream {
+				m.sender = ""
+			}
+			m.stream = o.AirStream
+		}
+		if o.AirPlayer == "Paused" {
+			m.air = "paused"
+			m.sender = ""
+			return
+		}
+		if m.stream == "Realtime" && o.AirSender != previous && o.AirSender != "" {
+			m.sender = o.AirSender
+		}
+		switch m.sender {
+		case "Paused":
+			m.air = "paused"
+		case "Stopped":
+			m.air = ""
+		default:
+			m.air = "playing"
+		}
+		return
+	}
+	// Without a reliable receiver report, silence alone cannot end a pause.
+	if now.Sub(m.lastAir) > 4*time.Second && o.Bus >= 0 && m.air != "paused" && m.sender != "Stopped" {
+		if o.Air && m.air == "" {
+			m.air = "playing"
+		}
+		if !o.Air && m.air != "" {
+			m.endAir()
+		}
+	}
 }
