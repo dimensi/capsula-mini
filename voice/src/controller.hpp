@@ -40,6 +40,7 @@ struct Controller {
     std::unique_ptr<Wake> wake;
     std::unique_ptr<Assist> ha;
     std::unique_ptr<Learning> lab;
+    Clock::time_point musicGuard{};
     bool inputReady = false;
     void begin(bool button, bool followup = false);
     Json state;

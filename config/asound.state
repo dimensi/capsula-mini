@@ -200,4 +200,21 @@ state.MARUSIAMINI {
 			item.15 'IN 15'
 		}
 	}
+	control.14 {
+		iface MIXER
+		name 'Mic Boost Capture Volume'
+		value.0 104
+		value.1 104
+		comment {
+			access 'read write user'
+			type INTEGER
+			count 2
+			range '0 - 120'
+			tlv '0000000100000008fffffe0c00000025'
+			dbmin -500
+			dbmax 3940
+			dbvalue.0 3348
+			dbvalue.1 3348
+		}
+	}
 }

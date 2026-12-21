@@ -2,6 +2,7 @@
 #include "astra.h"
 #include "audio/MicroFeatures.h"
 #include "hvatit.h"
+#include "quantize.hpp"
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -36,10 +37,8 @@ Hits Wake::push(const Frame &frame) {
     if (e.values.size() != 40)
         throw std::runtime_error("feature-size");
     int8_t q[40];
-    for (int i = 0; i < 40; ++i) {
-        int raw = std::lround(e.values[i] * 25.6f);
-        q[i] = static_cast<int8_t>(std::clamp((raw * 256 + 333) / 666, 0, 255) - 128);
-    }
+    for (int i = 0; i < 40; ++i)
+        q[i] = quantizeFeature(e.values[i]);
     bool a = e.lab5.step(q), h = e.h2.step(q);
     explicit_bzero(q, sizeof(q));
     if (e.lab5.phase)

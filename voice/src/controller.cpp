@@ -332,6 +332,11 @@ void Controller::frame(const Frame &pcm) {
     if (ha && phase == "idle" && state.at("playback") != "playing")
         ha->ambient(pcm);
     auto h = wake->push(pcm);
+    // Ignore a second wake edge from the same utterance during playback.
+    // Only the acoustic wake is gated. The panel button and stop still work.
+    const auto now = Clock::now();
+    if (now < musicGuard)
+        h.astra = false;
     if (lab) {
         if (!inputReady) {
             inputReady = true;
@@ -344,9 +349,11 @@ void Controller::frame(const Frame &pcm) {
     if (h.stop && (alarm || phase == "speaking" || phase == "followup" ||
                    (phase == "idle" && state.at("playback") == "playing")))
         act("stop");
-    else if (h.astra && phase != "speaking" && phase != "followup")
+    else if (h.astra && phase != "speaking" && phase != "followup") {
+        if (!mock && !alarm && phase == "idle" && state.at("playback") == "playing")
+            musicGuard = now + 1500ms;
         act("wake");
-    else if (ha && phase == "followup" && online && ha->onset(pcm))
+    } else if (ha && phase == "followup" && online && ha->onset(pcm))
         begin(false, true);
     // No pre-roll, no server wake verification. A frame crossing an activation
     // boundary cannot enter either channel. The bench has a counting sink only.
